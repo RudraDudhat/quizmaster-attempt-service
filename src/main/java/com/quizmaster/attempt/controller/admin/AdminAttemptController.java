@@ -4,6 +4,7 @@ import com.quizmaster.attempt.dto.request.ResetAttemptsRequest;
 import com.quizmaster.attempt.dto.response.ApiResponse;
 import com.quizmaster.attempt.dto.response.AttemptReviewResponse;
 import com.quizmaster.attempt.dto.response.PendingReviewResponse;
+import com.quizmaster.attempt.dto.response.QuestionStatResponse;
 import com.quizmaster.attempt.dto.response.ResetAttemptsResponse;
 import com.quizmaster.attempt.service.AttemptService;
 import jakarta.validation.Valid;
@@ -48,6 +49,15 @@ public class AdminAttemptController {
             @PathVariable String attemptUuid) {
         AttemptReviewResponse response = attemptService.getAttemptReviewAdmin(attemptUuid);
         return ResponseEntity.ok(ApiResponse.success("Attempt review retrieved", response));
+    }
+
+    // ─── Per-question accuracy for a quiz (analytics page) ──
+
+    @GetMapping("/quiz/{quizUuid}/question-stats")
+    public ResponseEntity<ApiResponse<java.util.List<QuestionStatResponse>>> getQuestionStats(
+            @PathVariable String quizUuid) {
+        return ResponseEntity.ok(ApiResponse.success("Question stats retrieved",
+                attemptService.getQuestionStats(quizUuid)));
     }
 
     // ─── Reset a student's attempts for a quiz ──────────

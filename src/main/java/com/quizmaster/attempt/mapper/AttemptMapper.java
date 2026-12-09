@@ -105,6 +105,7 @@ public class AttemptMapper {
                 .passMarks(attempt.getPassMarks())
                 .timeTakenSeconds(timeTaken(attempt))
                 .submittedAt(attempt.getSubmittedAt())
+                .gradedAt(attempt.getGradedAt())
                 .attemptNumber(attempt.getAttemptNumber())
                 .status(attempt.getStatus().name())
                 .rank(attempt.getRank())
@@ -114,6 +115,9 @@ public class AttemptMapper {
                 .wrongCount(wrongCount)
                 .skippedCount(skippedCount)
                 .pendingReviewCount(pendingReviewCount)
+                .autoSubmitReason(autoSubmitReason(attempt))
+                .tabSwitchCount(attempt.getTabSwitchCount())
+                .isFlaggedSuspicious(attempt.getIsFlaggedSuspicious())
                 .build();
     }
 
@@ -149,7 +153,19 @@ public class AttemptMapper {
                 .attemptUuid(attempt.getUuid().toString())
                 .quizTitle(attempt.getQuizTitle())
                 .questions(questions)
+                .autoSubmitReason(autoSubmitReason(attempt))
+                .tabSwitchCount(attempt.getTabSwitchCount())
+                .isFlaggedSuspicious(attempt.getIsFlaggedSuspicious())
                 .build();
+    }
+
+    /**
+     * AUTO_SUBMITTED attempts are either flagged ones that hit the tab-switch
+     * limit, or ones whose timer ran out.
+     */
+    private String autoSubmitReason(QuizAttempt attempt) {
+        if (attempt.getStatus() != com.quizmaster.attempt.enums.AttemptStatus.AUTO_SUBMITTED) return null;
+        return Boolean.TRUE.equals(attempt.getIsFlaggedSuspicious()) ? "TAB_SWITCH_LIMIT" : "TIME_LIMIT";
     }
 
     private AttemptReviewResponse.ReviewQuestionDto toReviewQuestionDto(AttemptAnswer ans,
@@ -157,8 +173,13 @@ public class AttemptMapper {
         if (q == null)
             return null;
 
+        // ORDERING answers live in orderedOptionIds, and the "correct answer" is
+        // the options in their defined order, not a set of correct options.
+        boolean ordering = "ORDERING".equals(q.getQuestionType());
+
         List<UUID> correctOptionUuids = options(q).stream()
-                .filter(o -> Boolean.TRUE.equals(o.getIsCorrect()))
+                .sorted(optionOrder())
+                .filter(o -> ordering || Boolean.TRUE.equals(o.getIsCorrect()))
                 .map(SnapshotOption::getUuid)
                 .collect(Collectors.toList());
 
@@ -170,6 +191,8 @@ public class AttemptMapper {
                         .mediaUrl(o.getMediaUrl())
                         .optionOrder(o.getOptionOrder())
                         .isCorrect(o.getIsCorrect())
+                        .matchPairKey(o.getMatchPairKey())
+                        .matchPairVal(o.getMatchPairVal())
                         .build())
                 .collect(Collectors.toList());
 
@@ -179,7 +202,7 @@ public class AttemptMapper {
                 .questionType(q.getQuestionType())
                 .marks(q.getMarks())
                 .marksAwarded(ans.getMarksAwarded())
-                .studentSelectedOptionUuids(jsonParser.apply(ans.getSelectedOptionIds()))
+                .studentSelectedOptionUuids(jsonParser.apply(ordering ? ans.getOrderedOptionIds() : ans.getSelectedOptionIds()))
                 .correctOptionUuids(correctOptionUuids)
                 .textAnswer(ans.getTextAnswer())
                 .isCorrect(ans.getIsCorrect())
@@ -191,6 +214,7 @@ public class AttemptMapper {
                 .codeLanguage(q.getCodeLanguage())
                 .mediaUrl(q.getMediaUrl())
                 .options(options)
+                .matchPairs(ans.getMatchPairs())
                 .build();
     }
 

@@ -30,6 +30,16 @@ public class GradingJob {
     private BigDecimal totalMarksPossible;
     private boolean autoSubmitted;
 
+    // Facts about the attempt itself, carried through so read models
+    // (analytics) can show them. Plain numbers on purpose: no date parsing
+    // differences between services.
+    private Integer attemptNumber;
+    private Long timeTakenSeconds;
+    private Long submittedAtEpochMs;
+    // Anti-cheat signals recorded while the attempt was in progress.
+    private Integer tabSwitchCount;
+    private Boolean flaggedSuspicious;
+
     private List<JobQuestion> questions;
     private List<JobAnswer> answers;
 

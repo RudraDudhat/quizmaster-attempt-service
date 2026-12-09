@@ -23,6 +23,8 @@ public class AttemptResultResponse {
     private BigDecimal passMarks;
     private Long timeTakenSeconds;
     private Instant submittedAt;
+    /** When grading finished. Null means the score below is not final yet (grading is asynchronous). */
+    private Instant gradedAt;
     private Integer attemptNumber;
     private String status;
     // Extended fields
@@ -34,4 +36,8 @@ public class AttemptResultResponse {
     private Integer skippedCount;
     /** Number of essay answers awaiting an admin's manual grading. */
     private Integer pendingReviewCount;
+    /** Why the attempt was submitted without the student: TAB_SWITCH_LIMIT, TIME_LIMIT, or null. */
+    private String autoSubmitReason;
+    private Integer tabSwitchCount;
+    private Boolean isFlaggedSuspicious;
 }

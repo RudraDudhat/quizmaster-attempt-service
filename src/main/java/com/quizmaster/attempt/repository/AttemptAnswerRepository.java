@@ -31,4 +31,24 @@ public interface AttemptAnswerRepository extends JpaRepository<AttemptAnswer, Lo
               AND a.isSkipped = false
             """)
     int countPendingReviewByAttemptId(@Param("attemptId") Long attemptId);
+
+    /**
+     * Per-question totals for one quiz over its submitted attempts. Each row is
+     * [questionUuid, correct, wrong, skipped, pendingManualGrade, avgTimeSeconds].
+     * Unanswered questions get a skipped row at submission, so every served
+     * question is counted.
+     */
+    @Query("""
+            SELECT a.questionUuid,
+                   SUM(CASE WHEN a.isSkipped = false AND a.isCorrect = true THEN 1 ELSE 0 END),
+                   SUM(CASE WHEN a.isSkipped = false AND a.isCorrect = false THEN 1 ELSE 0 END),
+                   SUM(CASE WHEN a.isSkipped = true THEN 1 ELSE 0 END),
+                   SUM(CASE WHEN a.isSkipped = false AND a.isCorrect IS NULL THEN 1 ELSE 0 END),
+                   AVG(a.timeSpentSeconds)
+            FROM AttemptAnswer a
+            WHERE a.attempt.quizUuid = :quizUuid
+              AND a.attempt.status IN ('SUBMITTED','AUTO_SUBMITTED')
+            GROUP BY a.questionUuid
+            """)
+    List<Object[]> aggregateQuestionStats(@Param("quizUuid") java.util.UUID quizUuid);
 }

@@ -57,7 +57,7 @@ public class AttemptService {
     private final AttemptMapper attemptMapper;
     private final ObjectMapper objectMapper;
 
-    @Value("${app.attempt.max-tab-switches:5}")
+    @Value("${app.attempt.max-tab-switches:3}")
     private int maxTabSwitches;
 
     // ═══════════════════════════════════════════════════════
@@ -88,6 +88,12 @@ public class AttemptService {
                 throw new BadRequestException("Invalid access code");
             }
         }
+
+        // Two "start" requests for the same student and quiz can arrive together
+        // (double click, two tabs). Without this, both see "no active attempt"
+        // and both create one. The lock makes the second request wait until the
+        // first commits; it then finds that attempt below and returns it.
+        attemptRepository.lockForTransaction(startLockKey(quizUuid, studentUserId));
 
         Optional<QuizAttempt> activeAttempt = attemptRepository.findActiveAttempt(quizUuid, studentUserId);
         if (activeAttempt.isPresent()) {
@@ -163,7 +169,7 @@ public class AttemptService {
     @Transactional
     public SaveAnswerResponse saveAnswer(String attemptUuid, SaveAnswerRequest request, Long studentUserId) {
         QuizAttempt attempt = attemptRepository
-                .findByUuidAndStudentUserId(UUID.fromString(attemptUuid), studentUserId)
+                .findByUuidAndStudentUserId(parseUuidOrThrow(attemptUuid, "attemptUuid"), studentUserId)
                 .orElseThrow(() -> new BadRequestException("Attempt not found"));
 
         if (attempt.getStatus() != AttemptStatus.IN_PROGRESS) {
@@ -225,7 +231,7 @@ public class AttemptService {
     @Transactional
     public SubmitAttemptResponse submitAttempt(String attemptUuid, Long studentUserId) {
         QuizAttempt attempt = attemptRepository
-                .findByUuidAndStudentUserId(UUID.fromString(attemptUuid), studentUserId)
+                .findByUuidAndStudentUserId(parseUuidOrThrow(attemptUuid, "attemptUuid"), studentUserId)
                 .orElseThrow(() -> new BadRequestException("Attempt not found"));
 
         if (attempt.getStatus() != AttemptStatus.IN_PROGRESS) {
@@ -325,7 +331,7 @@ public class AttemptService {
 
     @Transactional(readOnly = true)
     public GradingJob getGradingJob(String attemptUuid) {
-        QuizAttempt attempt = attemptRepository.findByUuid(UUID.fromString(attemptUuid))
+        QuizAttempt attempt = attemptRepository.findByUuid(parseUuidOrThrow(attemptUuid, "attemptUuid"))
                 .orElseThrow(() -> new BadRequestException("Attempt not found"));
         QuizSnapshot snap = readSnapshot(attempt);
         List<AttemptAnswer> answers = answerRepository.findByAttemptId(attempt.getId());
@@ -384,6 +390,13 @@ public class AttemptService {
                 .passMarks(attempt.getPassMarks())
                 .totalMarksPossible(attempt.getTotalMarksPossible())
                 .autoSubmitted(autoSubmitted)
+                .attemptNumber(attempt.getAttemptNumber())
+                .timeTakenSeconds(attempt.getStartedAt() != null && attempt.getSubmittedAt() != null
+                        ? Math.max(0, Duration.between(attempt.getStartedAt(), attempt.getSubmittedAt()).getSeconds())
+                        : null)
+                .submittedAtEpochMs(attempt.getSubmittedAt() != null ? attempt.getSubmittedAt().toEpochMilli() : null)
+                .tabSwitchCount(attempt.getTabSwitchCount())
+                .flaggedSuspicious(attempt.getIsFlaggedSuspicious())
                 .questions(jobQuestions)
                 .answers(jobAnswers)
                 .build();
@@ -396,7 +409,7 @@ public class AttemptService {
     @Transactional(readOnly = true)
     public AttemptResultResponse getAttemptResult(String attemptUuid, Long studentUserId) {
         QuizAttempt attempt = attemptRepository
-                .findByUuidAndStudentUserId(UUID.fromString(attemptUuid), studentUserId)
+                .findByUuidAndStudentUserId(parseUuidOrThrow(attemptUuid, "attemptUuid"), studentUserId)
                 .orElseThrow(() -> new BadRequestException("Attempt not found"));
 
         if (attempt.getStatus() == AttemptStatus.IN_PROGRESS) {
@@ -429,7 +442,7 @@ public class AttemptService {
     @Transactional(readOnly = true)
     public AttemptReviewResponse getAttemptReview(String attemptUuid, Long studentUserId) {
         QuizAttempt attempt = attemptRepository
-                .findByUuidAndStudentUserId(UUID.fromString(attemptUuid), studentUserId)
+                .findByUuidAndStudentUserId(parseUuidOrThrow(attemptUuid, "attemptUuid"), studentUserId)
                 .orElseThrow(() -> new BadRequestException("Attempt not found"));
 
         if (attempt.getStatus() == AttemptStatus.IN_PROGRESS) {
@@ -520,7 +533,7 @@ public class AttemptService {
 
     @Transactional(readOnly = true)
     public AttemptReviewResponse getAttemptReviewAdmin(String attemptUuid) {
-        QuizAttempt attempt = attemptRepository.findByUuid(UUID.fromString(attemptUuid))
+        QuizAttempt attempt = attemptRepository.findByUuid(parseUuidOrThrow(attemptUuid, "attemptUuid"))
                 .orElseThrow(() -> new BadRequestException("Attempt not found"));
         if (attempt.getStatus() == AttemptStatus.IN_PROGRESS) {
             throw new BadRequestException("Attempt is still in progress");
@@ -537,7 +550,7 @@ public class AttemptService {
     @Transactional
     public void logAuditEvent(String attemptUuid, Long studentUserId, AuditLogRequest request) {
         QuizAttempt attempt = attemptRepository
-                .findByUuidAndStudentUserId(UUID.fromString(attemptUuid), studentUserId)
+                .findByUuidAndStudentUserId(parseUuidOrThrow(attemptUuid, "attemptUuid"), studentUserId)
                 .orElseThrow(() -> new BadRequestException("Attempt not found"));
 
         if (attempt.getStatus() != AttemptStatus.IN_PROGRESS) {
@@ -561,11 +574,19 @@ public class AttemptService {
         if ("FULLSCREEN_EXIT".equals(request.getEventType())) {
             attempt.setFullscreenExitCount(attempt.getFullscreenExitCount() + 1);
         }
-        if (attempt.getTabSwitchCount() >= maxTabSwitches) {
+        boolean tabLimitReached = attempt.getTabSwitchCount() >= maxTabSwitches;
+        if (tabLimitReached) {
             attempt.setIsFlaggedSuspicious(true);
         }
 
         attemptRepository.save(attempt);
+
+        // Leaving the quiz tab too often ends the attempt: it is flagged
+        // (above) and handed in for grading as AUTO_SUBMITTED.
+        if (tabLimitReached && "TAB_SWITCH".equals(request.getEventType())) {
+            log.info("Attempt {} reached {} tab switches; auto-submitting", attempt.getId(), maxTabSwitches);
+            autoSubmitAttempt(attempt);
+        }
     }
 
     // ═══════════════════════════════════════════════════════
@@ -716,6 +737,72 @@ public class AttemptService {
             }
         }
         return parsed.isEmpty() ? null : parsed;
+    }
+
+    /** One lock key per (quiz, student) pair; a rare collision only makes two starts take turns. */
+    private static long startLockKey(UUID quizUuid, Long studentUserId) {
+        return quizUuid.getMostSignificantBits() ^ quizUuid.getLeastSignificantBits()
+                ^ (studentUserId * 0x9E3779B97F4A7C15L);
+    }
+
+    // ─── Admin: per-question accuracy for a quiz ────────
+
+    /**
+     * Correct / wrong / skipped counts per question over all submitted attempts
+     * of a quiz, hardest question first. Question text comes from the snapshots
+     * stored on recent attempts, so this never calls quiz-service and still
+     * works after the quiz is archived or deleted.
+     */
+    @Transactional(readOnly = true)
+    public List<QuestionStatResponse> getQuestionStats(String quizUuidRaw) {
+        UUID quizUuid = parseUuidOrThrow(quizUuidRaw, "quizUuid");
+
+        Map<UUID, SnapshotQuestion> questions = new HashMap<>();
+        for (QuizAttempt attempt : attemptRepository.findTop5ByQuizUuidOrderByStartedAtDesc(quizUuid)) {
+            try {
+                QuizSnapshot snap = readSnapshot(attempt);
+                if (snap.getQuestions() == null)
+                    continue;
+                for (SnapshotQuestion q : snap.getQuestions()) {
+                    if (q.getQuestionUuid() != null)
+                        questions.putIfAbsent(q.getQuestionUuid(), q);
+                }
+            } catch (BadRequestException corruptSnapshot) {
+                // One unreadable snapshot must not hide the statistics.
+            }
+        }
+
+        List<QuestionStatResponse> stats = new ArrayList<>();
+        for (Object[] row : answerRepository.aggregateQuestionStats(quizUuid)) {
+            UUID questionUuid = (UUID) row[0];
+            long correct = toLong(row[1]);
+            long wrong = toLong(row[2]);
+            long skipped = toLong(row[3]);
+            long pending = toLong(row[4]);
+            long total = correct + wrong + skipped;
+            BigDecimal accuracy = total == 0
+                    ? BigDecimal.ZERO
+                    : BigDecimal.valueOf(correct * 100.0 / total).setScale(2, java.math.RoundingMode.HALF_UP);
+            SnapshotQuestion q = questions.get(questionUuid);
+            stats.add(QuestionStatResponse.builder()
+                    .questionUuid(String.valueOf(questionUuid))
+                    .questionText(q != null ? q.getQuestionText() : "Question no longer in this quiz")
+                    .questionType(q != null ? q.getQuestionType() : null)
+                    .totalAnswers(total)
+                    .correctCount(correct)
+                    .wrongCount(wrong)
+                    .skippedCount(skipped)
+                    .pendingCount(pending)
+                    .accuracyRate(accuracy)
+                    .averageTimeSeconds(row[5] == null ? null : ((Number) row[5]).doubleValue())
+                    .build());
+        }
+        stats.sort(Comparator.comparing(QuestionStatResponse::getAccuracyRate));
+        return stats;
+    }
+
+    private static long toLong(Object value) {
+        return value == null ? 0L : ((Number) value).longValue();
     }
 
     private UUID parseUuidOrThrow(String raw, String fieldName) {

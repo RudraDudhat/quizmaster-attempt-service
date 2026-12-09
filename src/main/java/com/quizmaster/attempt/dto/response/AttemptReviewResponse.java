@@ -1,5 +1,6 @@
 package com.quizmaster.attempt.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonRawValue;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -17,6 +18,10 @@ public class AttemptReviewResponse {
     private String attemptUuid;
     private String quizTitle;
     private List<ReviewQuestionDto> questions;
+    /** Why the attempt was submitted without the student: TAB_SWITCH_LIMIT, TIME_LIMIT, or null. */
+    private String autoSubmitReason;
+    private Integer tabSwitchCount;
+    private Boolean isFlaggedSuspicious;
 
     @Data
     @Builder
@@ -40,6 +45,13 @@ public class AttemptReviewResponse {
         private String codeLanguage;
         private String mediaUrl;
         private List<ReviewOptionDto> options;
+        /**
+         * MATCH_THE_FOLLOWING: the student's pairs as a JSON object
+         * {leftOptionUuid: chosenOptionUuid}. Stored as JSON text, so it is
+         * written into the response as-is.
+         */
+        @JsonRawValue
+        private String matchPairs;
     }
 
     @Data
@@ -52,5 +64,8 @@ public class AttemptReviewResponse {
         private String mediaUrl;
         private Integer optionOrder;
         private Boolean isCorrect; // revealed post-submission
+        // MATCH_THE_FOLLOWING: the two sides of a pair
+        private String matchPairKey;
+        private String matchPairVal;
     }
 }

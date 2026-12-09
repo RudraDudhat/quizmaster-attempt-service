@@ -28,12 +28,23 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, Long> 
 
     Optional<QuizAttempt> findByUuid(UUID uuid);
 
+    /** Latest attempts of a quiz — used to read question text from their stored snapshots. */
+    List<QuizAttempt> findTop5ByQuizUuidOrderByStartedAtDesc(UUID quizUuid);
+
     Optional<QuizAttempt> findByUuidAndStudentUserId(UUID uuid, Long studentUserId);
 
     Page<QuizAttempt> findByStudentUserIdOrderByCreatedAtDesc(Long studentUserId, Pageable pageable);
 
     @Query("SELECT COUNT(a) FROM QuizAttempt a WHERE a.quizUuid = :quizUuid AND a.studentUserId = :studentUserId AND a.status <> 'INVALIDATED'")
     int countValidAttempts(@Param("quizUuid") UUID quizUuid, @Param("studentUserId") Long studentUserId);
+
+    /**
+     * Takes a PostgreSQL advisory lock that is released automatically when the
+     * current transaction ends. A second transaction asking for the same key
+     * waits here until the first one commits or rolls back.
+     */
+    @Query(value = "SELECT count(*) FROM (SELECT pg_advisory_xact_lock(:key)) AS l", nativeQuery = true)
+    long lockForTransaction(@Param("key") long key);
 
     @Query("SELECT a FROM QuizAttempt a WHERE a.quizUuid = :quizUuid AND a.studentUserId = :studentUserId AND a.status = 'IN_PROGRESS'")
     Optional<QuizAttempt> findActiveAttempt(@Param("quizUuid") UUID quizUuid, @Param("studentUserId") Long studentUserId);
