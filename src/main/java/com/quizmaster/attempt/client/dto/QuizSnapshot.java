@@ -51,6 +51,7 @@ public class QuizSnapshot {
     private Boolean shuffleQuestions;
     private Boolean shuffleOptions;
     private Boolean showCorrectAnswers;
+    private Boolean showLeaderboard;
 
     private List<SnapshotQuestion> questions;
 

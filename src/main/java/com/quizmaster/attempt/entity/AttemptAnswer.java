@@ -93,6 +93,10 @@ public class AttemptAnswer {
     @Column(name = "answered_at")
     private Instant answeredAt;
 
+    /** When the student first opened this question; starts its per-question clock. */
+    @Column(name = "first_viewed_at")
+    private Instant firstViewedAt;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;

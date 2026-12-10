@@ -7,10 +7,13 @@ import com.quizmaster.attempt.dto.response.ApiResponse;
 import com.quizmaster.attempt.dto.response.AttemptHistoryResponse;
 import com.quizmaster.attempt.dto.response.AttemptResultResponse;
 import com.quizmaster.attempt.dto.response.AttemptReviewResponse;
+import com.quizmaster.attempt.dto.response.LeaderboardResponse;
+import com.quizmaster.attempt.dto.response.QuestionTimerResponse;
 import com.quizmaster.attempt.dto.response.SaveAnswerResponse;
 import com.quizmaster.attempt.dto.response.StartAttemptResponse;
 import com.quizmaster.attempt.dto.response.SubmitAttemptResponse;
 import com.quizmaster.attempt.service.AttemptService;
+import com.quizmaster.attempt.service.LeaderboardService;
 import com.quizmaster.attempt.util.HttpRequestUtils;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -43,6 +46,15 @@ import org.springframework.web.bind.annotation.*;
 public class StudentQuizController {
 
     private final AttemptService attemptService;
+    private final LeaderboardService leaderboardService;
+
+    /** Top 10 + the student's own row; only for quizzes with "Show leaderboard" on, after finishing. */
+    @GetMapping("/leaderboard/{quizUuid}")
+    public ResponseEntity<ApiResponse<LeaderboardResponse>> getLeaderboard(
+            @RequestHeader("X-User-Id") Long userId,
+            @PathVariable String quizUuid) {
+        return ResponseEntity.ok(ApiResponse.success("Leaderboard retrieved", leaderboardService.forStudent(quizUuid, userId)));
+    }
 
     // ─── START ATTEMPT ──────────────────────────────────
 
@@ -71,6 +83,17 @@ public class StudentQuizController {
             @Valid @RequestBody SaveAnswerRequest request) {
         SaveAnswerResponse response = attemptService.saveAnswer(attemptUuid, request, userId);
         return ResponseEntity.ok(ApiResponse.success("Answer saved", response));
+    }
+
+    // ─── OPEN QUESTION (per-question timer) ─────────────
+
+    @PostMapping("/{attemptUuid}/questions/{quizQuestionUuid}/open")
+    public ResponseEntity<ApiResponse<QuestionTimerResponse>> openQuestion(
+            @RequestHeader("X-User-Id") Long userId,
+            @PathVariable String attemptUuid,
+            @PathVariable String quizQuestionUuid) {
+        QuestionTimerResponse response = attemptService.openQuestion(attemptUuid, quizQuestionUuid, userId);
+        return ResponseEntity.ok(ApiResponse.success("Question opened", response));
     }
 
     // ─── SUBMIT ATTEMPT ─────────────────────────────────

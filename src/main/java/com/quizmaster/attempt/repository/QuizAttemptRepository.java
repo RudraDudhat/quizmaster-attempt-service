@@ -11,6 +11,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -27,6 +28,8 @@ import java.util.UUID;
 public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, Long> {
 
     Optional<QuizAttempt> findByUuid(UUID uuid);
+
+    List<QuizAttempt> findByQuizUuidAndStatusIn(UUID quizUuid, Collection<AttemptStatus> statuses);
 
     /** Latest attempts of a quiz — used to read question text from their stored snapshots. */
     List<QuizAttempt> findTop5ByQuizUuidOrderByStartedAtDesc(UUID quizUuid);
@@ -51,6 +54,10 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, Long> 
 
     @Query("SELECT MAX(a.submittedAt) FROM QuizAttempt a WHERE a.quizUuid = :quizUuid AND a.studentUserId = :studentUserId AND a.status = 'SUBMITTED'")
     Optional<Instant> findLastSubmittedAt(@Param("quizUuid") UUID quizUuid, @Param("studentUserId") Long studentUserId);
+
+    /** Whether the student is taking any quiz right now (used to pause AI study tools). */
+    @Query("SELECT COUNT(a) > 0 FROM QuizAttempt a WHERE a.studentUserId = :studentUserId AND a.status = 'IN_PROGRESS' AND (a.deadlineAt IS NULL OR a.deadlineAt > :now)")
+    boolean hasActiveAttempt(@Param("studentUserId") Long studentUserId, @Param("now") Instant now);
 
     @Query("SELECT a FROM QuizAttempt a WHERE a.status = 'IN_PROGRESS' AND a.deadlineAt <= :now")
     List<QuizAttempt> findExpiredAttempts(@Param("now") Instant now);

@@ -191,6 +191,12 @@ public class AttemptService {
                 .findByAttemptIdAndQuizQuestionId(attempt.getId(), sq.getQuizQuestionId())
                 .orElse(null);
 
+        // Per-question limit: once the question's own clock has run out the
+        // saved answer is final (small grace for the save sent at expiry).
+        if (answer != null && isQuestionTimeOver(sq, answer, Instant.now().minusSeconds(QUESTION_TIME_GRACE_SECONDS))) {
+            throw new BadRequestException("Time for this question is over");
+        }
+
         boolean wasHintUsed = answer != null && Boolean.TRUE.equals(answer.getHintUsed());
 
         if (answer == null) {
@@ -199,6 +205,7 @@ public class AttemptService {
                     .quizQuestionId(sq.getQuizQuestionId())
                     .questionUuid(sq.getQuestionUuid())
                     .questionType(sq.getQuestionType())
+                    .firstViewedAt(hasQuestionLimit(sq) ? Instant.now() : null)
                     .build();
         }
 
@@ -222,6 +229,76 @@ public class AttemptService {
         answerRepository.save(answer);
 
         return attemptMapper.toSaveAnswerResponse(request.getQuizQuestionUuid());
+    }
+
+    // ═══════════════════════════════════════════════════════
+    // PER-QUESTION TIMER
+    // ═══════════════════════════════════════════════════════
+
+    private static final long QUESTION_TIME_GRACE_SECONDS = 3;
+
+    private boolean hasQuestionLimit(SnapshotQuestion sq) {
+        return sq.getPerQuestionSecs() != null && sq.getPerQuestionSecs() > 0;
+    }
+
+    /** True when the question has a limit and its clock ran out before {@code at}. */
+    private boolean isQuestionTimeOver(SnapshotQuestion sq, AttemptAnswer answer, Instant at) {
+        if (!hasQuestionLimit(sq) || answer.getFirstViewedAt() == null) return false;
+        return at.isAfter(answer.getFirstViewedAt().plusSeconds(sq.getPerQuestionSecs()));
+    }
+
+    /**
+     * Called each time the student lands on a question. The first call
+     * starts that question's clock; later calls (revisits, reloads) only
+     * report how much of it is left.
+     */
+    @Transactional
+    public QuestionTimerResponse openQuestion(String attemptUuid, String quizQuestionUuid, Long studentUserId) {
+        QuizAttempt attempt = attemptRepository
+                .findByUuidAndStudentUserId(parseUuidOrThrow(attemptUuid, "attemptUuid"), studentUserId)
+                .orElseThrow(() -> new BadRequestException("Attempt not found"));
+        if (attempt.getStatus() != AttemptStatus.IN_PROGRESS) {
+            throw new BadRequestException("Attempt is no longer active (status: " + attempt.getStatus() + ")");
+        }
+        UUID qqUuid = parseUuidOrThrow(quizQuestionUuid, "quizQuestionUuid");
+        SnapshotQuestion sq = readSnapshot(attempt).getQuestions().stream()
+                .filter(q -> qqUuid.equals(q.getQuizQuestionUuid()))
+                .findFirst()
+                .orElseThrow(() -> new BadRequestException("Quiz question not found"));
+
+        if (!hasQuestionLimit(sq)) {
+            return QuestionTimerResponse.builder().quizQuestionUuid(qqUuid).locked(false).build();
+        }
+
+        AttemptAnswer answer = answerRepository
+                .findByAttemptIdAndQuizQuestionId(attempt.getId(), sq.getQuizQuestionId())
+                .orElse(null);
+        if (answer == null) {
+            answer = AttemptAnswer.builder()
+                    .attempt(attempt)
+                    .quizQuestionId(sq.getQuizQuestionId())
+                    .questionUuid(sq.getQuestionUuid())
+                    .questionType(sq.getQuestionType())
+                    .isSkipped(true)
+                    .timeSpentSeconds(0)
+                    .build();
+        }
+        if (answer.getFirstViewedAt() == null) {
+            answer.setFirstViewedAt(Instant.now());
+            answer = answerRepository.save(answer);
+        }
+
+        Instant now = Instant.now();
+        Instant deadline = answer.getFirstViewedAt().plusSeconds(sq.getPerQuestionSecs());
+        long remaining = Math.max(0, Duration.between(now, deadline).getSeconds());
+        return QuestionTimerResponse.builder()
+                .quizQuestionUuid(qqUuid)
+                .perQuestionSecs(sq.getPerQuestionSecs())
+                .firstViewedAt(answer.getFirstViewedAt())
+                .deadlineAt(deadline)
+                .remainingSeconds(remaining)
+                .locked(!now.isBefore(deadline))
+                .build();
     }
 
     // ═══════════════════════════════════════════════════════

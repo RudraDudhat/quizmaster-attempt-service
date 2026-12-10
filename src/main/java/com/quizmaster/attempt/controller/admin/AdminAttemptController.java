@@ -3,10 +3,12 @@ package com.quizmaster.attempt.controller.admin;
 import com.quizmaster.attempt.dto.request.ResetAttemptsRequest;
 import com.quizmaster.attempt.dto.response.ApiResponse;
 import com.quizmaster.attempt.dto.response.AttemptReviewResponse;
+import com.quizmaster.attempt.dto.response.LeaderboardResponse;
 import com.quizmaster.attempt.dto.response.PendingReviewResponse;
 import com.quizmaster.attempt.dto.response.QuestionStatResponse;
 import com.quizmaster.attempt.dto.response.ResetAttemptsResponse;
 import com.quizmaster.attempt.service.AttemptService;
+import com.quizmaster.attempt.service.LeaderboardService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -32,6 +34,13 @@ import org.springframework.web.bind.annotation.*;
 public class AdminAttemptController {
 
     private final AttemptService attemptService;
+    private final LeaderboardService leaderboardService;
+
+    /** Every student's best graded attempt, ranked. */
+    @GetMapping("/quiz/{quizUuid}/leaderboard")
+    public ResponseEntity<ApiResponse<LeaderboardResponse>> getLeaderboard(@PathVariable String quizUuid) {
+        return ResponseEntity.ok(ApiResponse.success("Leaderboard retrieved", leaderboardService.forAdmin(quizUuid)));
+    }
 
     // ─── Pending essay-review queue ─────────────────────
 
